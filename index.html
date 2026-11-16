@@ -34,8 +34,9 @@
     <!-- ▼▼ 데이터 파일 (이 파일들만 수정하면 됩니다) ▼▼ -->
     <script src="./data/skills.js"></script>
     <script src="./data/prob.js"></script>
+    <script src="./data/skillchange.js"></script>
     <script src="./data/positions.js"></script>
-    <script src="./data/grades.js"></script>
+    <script src="./data/skillinfo.js"></script>
     <script src="./data/allstar.js"></script>
 
     <style>
@@ -79,13 +80,17 @@
         const FILTER_ON   = window.POSITION_FILTER_ENABLED !== false;
         const POSITIONS   = window.PITCHER_POSITIONS || ["starter", "relief", "closer"];
         const POS_TAGS    = window.POSITION_TAGS || [];
-        const POS_AVAIL   = window.POSITION_AVAILABILITY || {};
         const POS_OVERRIDE= window.POSITION_OVERRIDE || {};
 
-        // 스킬 등급 (data/grades.js)
-        const SKILL_GRADES  = window.SKILL_GRADES || {};
+        // 스킬 정보: 등급·포지션·확률 풀 (data/skillinfo.js)
+        const SKILL_INFO    = window.SKILL_INFO || {};
         const GRADE_COLORS  = window.GRADE_COLORS || {};
-        const DEFAULT_GRADE = window.DEFAULT_SKILL_GRADE || "특수";
+        const DEFAULT_GRADE = window.DEFAULT_SKILL_GRADE || "국가대표";
+        // "등급" 문자열 / { grade, pos, pool } 객체 → 항상 객체로
+        const infoOf = (source, base) => {
+          const v = (SKILL_INFO[source] || {})[base];
+          return typeof v === "string" ? { grade: v } : (v || null);
+        };
 
         // 점수표 편집 대상 소스 (선발/중계/마무리는 pitcher 한 벌을 공유)
         const SOURCES = TABS.reduce((acc, t) => {
@@ -118,6 +123,86 @@
         const hasLevel = (skill, lv) => !!skill && skill.scores[lv] !== null && skill.scores[lv] !== undefined && Number.isFinite(Number(skill.scores[lv]));
         const scoreOf  = (skill, lv) => hasLevel(skill, lv) ? Number(skill.scores[lv]) : 0;
 
+        // --- 스킬 변경권 확률표 자동 계산 (data/skillchange.js) ------------------
+        // @@SKILL_CHANGE_CALC_START
+        const SC_GRADES = window.SKILL_CHANGE_GRADES || null;
+        const SC_CARDS  = window.SKILL_CHANGE_CARDS || {};
+        const SC_MODE   = window.SKILL_CHANGE_VARIANT_MODE || "avg";
+        const SC_TAG    = window.SKILL_CHANGE_CARD_TAG || {};
+        const SC_POOL_TAB = { batter: "batter", pitcher: "starter", relief: "relief", closer: "closer" }; // 확률표 키 → 탭
+        const ALL_PITCH = ["starter", "relief", "closer"];
+
+        // 탭별 변경권 풀 { 등급: [기준 스킬명...] } — data/skillinfo.js 에서 만듦
+        const changePool = (tab) => {
+          const src = tab === "batter" ? "batter" : "pitcher";
+          const pool = {};
+          Object.keys(SKILL_INFO[src] || {}).forEach(name => {
+            const e = infoOf(src, name);
+            if (!e || !e.grade || e.pool === false) return;
+            const tabs = Array.isArray(e.pool) ? e.pool : (e.pos || ALL_PITCH);
+            if (src === "pitcher" && !tabs.includes(tab)) return;
+            (pool[e.grade] = pool[e.grade] || []).push(name);
+          });
+          return pool;
+        };
+
+        // list = 해당 탭에 노출되는 스킬 점수 목록, probKey = batter/pitcher/relief/closer
+        // 반환: { 점수: 해당 점수 이상 확률(%) } — 고정 레벨 가정 하의 정확한 분포
+        const buildSkillChangeTable = (list, probKey, card) => {
+          const cfg = SC_CARDS[card];
+          const pool = SC_POOL_TAB[probKey] && changePool(SC_POOL_TAB[probKey]);
+          if (!SC_GRADES || !cfg || !pool) return null;
+          const nat = card === "국가대표";
+          const tk = SC_GRADES[cfg.ticket];
+          const g1 = tk.slot1[nat ? "국가대표" : "일반"] || tk.slot1["일반"];
+          const gr = tk.rest[nat ? "국가대표" : "일반"] || tk.rest["일반"];
+
+          const memo = {};
+          const scoreAt = (name, lv) => {
+            const key = name + "|" + lv;
+            if (key in memo) return memo[key];
+            const b = name;
+            let vs = list.filter(s => baseSkillName(s.name) === b);
+            if (b === "패기") { const f = vs.filter(s => s.name.includes(SC_TAG[card] || "\u0000")); if (f.length) vs = f; }
+            const xs = vs.map(s => { for (let l = lv; l >= LEVELS[0]; l--) if (hasLevel(s, l)) return Number(s.scores[l]); return null; })
+                         .filter(x => x !== null);
+            const v = !xs.length ? 0 : SC_MODE === "max" ? Math.max(...xs) : xs.reduce((a, c) => a + c, 0) / xs.length;
+            return (memo[key] = v);
+          };
+          // 등급 확률 → 등급 안에서 이미 나온 스킬 제외 1/N
+          const draw = (gp, taken) => {
+            const out = [];
+            Object.keys(gp).forEach(g => {
+              const av = (pool[g] || []).filter(n => !taken.includes(n));
+              av.forEach(n => out.push([n, gp[g] / 100 / av.length]));
+            });
+            return out;
+          };
+          const [L1, L2, L3] = cfg.levels;
+          const use = (i) => cfg.slots.includes(i);
+          const hist = new Map();
+          draw(g1, []).forEach(([a, pa]) => {
+            const sa = use(1) ? scoreAt(a, L1) : 0;
+            draw(gr, [a]).forEach(([b, pb]) => {
+              const sb = sa + (use(2) ? scoreAt(b, L2) : 0);
+              draw(gr, [a, b]).forEach(([c, pc]) => {
+                const k = Math.round((sb + (use(3) ? scoreAt(c, L3) : 0)) * 100);
+                hist.set(k, (hist.get(k) || 0) + pa * pb * pc);
+              });
+            });
+          });
+          const pts = [...hist.entries()].sort((x, y) => y[0] - x[0]); // 높은 점수부터 누적
+          const geq = (score) => { let p = 0; for (const [k, v] of pts) { if (k < Math.round(score * 100)) break; p += v; } return 100 * p; };
+          const table = {};
+          for (let s = (cfg.from || {})[probKey] ?? 10, i = 0; i < 200; s += 2, i++) {
+            const p = geq(s);
+            if (p < 0.001) break;
+            table[s] = Number(p.toPrecision(4));
+          }
+          return table;
+        };
+        // @@SKILL_CHANGE_CALC_END
+
         // --- 포지션(선발/중계/마무리) 판정 ------------------------------------
         // "긴급투입(추격조)☆" → "긴급투입"  (공식 확률표 / 등급표 조회용 기준 스킬명)
         const baseSkillName = (name) => (name || '').split('(')[0].replace(/[☆★\s]/g, '');
@@ -129,7 +214,7 @@
             if (name.includes(keyword)) positions.forEach(p => tagged.add(p));
           });
           const byTag = tagged.size ? [...tagged] : POSITIONS;
-          const allowed = POS_AVAIL[baseSkillName(name)];                    // 3) 공식 확률표로 교집합
+          const allowed = (infoOf("pitcher", baseSkillName(name)) || {}).pos; // 3) skillinfo.js pos 로 교집합
           return allowed ? byTag.filter(p => allowed.includes(p)) : byTag;
         };
 
@@ -137,7 +222,7 @@
           !POSITIONS.includes(tabId) || !FILTER_ON || positionsForSkill(name).includes(tabId);
 
         // --- 스킬 등급 --------------------------------------------------------
-        const gradeOf = (name, source) => (SKILL_GRADES[source] || {})[baseSkillName(name)] || DEFAULT_GRADE;
+        const gradeOf = (name, source) => (infoOf(source, baseSkillName(name)) || {}).grade || DEFAULT_GRADE;
         const gradeClass = (name, source) => (GRADE_COLORS[gradeOf(name, source)] || {}).text || "";
 
         // 표(TSV/CSV) 텍스트 → 스킬 배열
@@ -411,7 +496,19 @@
           const skillData  = skillDataAll[tab] || [];
           const currentSrc = sourceOf(tab);
           const probKey    = (PROB_TAB_MAP_BY_CARD[cardType] || PROB_TAB_MAP)[tab] || tab;
-          const cardOptions = useMemo(() => Object.keys(PROB_DATA[PROB_TAB_MAP[tab] || tab] || {}), [tab]);
+          const cardOptions = useMemo(() => {
+            const fixed = Object.keys(PROB_DATA[PROB_TAB_MAP[tab] || tab] || {});
+            return [...Object.keys(SC_CARDS), ...fixed.filter(c => !(c in SC_CARDS))];
+          }, [tab]);
+          // 확률표: 자동 계산 카드(SKILL_CHANGE_CARDS)는 현재 점수표로 계산, 그 외(올스타)는 prob.js 고정표
+          const probTable = useMemo(() => {
+            if (SC_CARDS[cardType]) {
+              const poolTab = SC_POOL_TAB[probKey];
+              const t = poolTab && buildSkillChangeTable(skillDataAll[poolTab] || [], probKey, cardType);
+              if (t) return t;
+            }
+            return PROB_DATA[probKey]?.[cardType] || null;
+          }, [skillDataAll, probKey, cardType]);
           const isImpact = cardType.includes('임팩트');
           // 1옵션이 고정되는 카드(임팩트·올스타): 2·3번 슬롯만 합산 + 점수(minScore) 기준 등급 판정
           const slot1Fixed = SLOT1_FIXED_CARDS.includes(cardType);
@@ -462,8 +559,8 @@
 
           const luckInfo = useMemo(() => {
             const score = calculationScore;
-            const table = PROB_DATA[probKey]?.[cardType];
-            if (!table || score < 1) return { prob: null, msg: '스킬을 선택해 주세요', suffix: '', ticketSuffix: '' };
+            const table = probTable;
+            if (!table || !Object.keys(table).length || score < 1) return { prob: null, msg: '스킬을 선택해 주세요', suffix: '', ticketSuffix: '' };
             const keys = Object.keys(table).map(Number).sort((a, b) => a - b);
             const maxKey = keys[keys.length - 1];
             let prob, suffix = '', ticketSuffix = '';
@@ -477,7 +574,7 @@
               prob = table[lower] + ratio * (table[upper] - table[lower]);
             }
             return { prob, msg: '', suffix, ticketSuffix };
-          }, [probKey, cardType, calculationScore]);
+          }, [probTable, calculationScore]);
 
           const gradeInfo = useMemo(() => {
             if (luckInfo.prob === null) return { grade: "-", label: "분석 대기", note: "스킬을 선택하면 분석이 시작됩니다.", color: LABEL, bg: "bg-slate-50 dark:bg-slate-800/60", border: "border-slate-200 dark:border-slate-700", icon: <Icon name="refresh-ccw" size={20} /> };
