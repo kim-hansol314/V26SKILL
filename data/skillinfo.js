@@ -80,7 +80,7 @@ window.SKILL_INFO = {
     슬로우스타트:    "메이저",
     우타해결사:      "메이저",
     클린업트리오:    "메이저",
-    백투백히터:      { grade: "메이저", pool: false },
+    백투백홈런:      "메이저",
     /* 마이너 (5) */
     우완킬러:        "마이너",
     타선연결:        "마이너",
@@ -113,8 +113,8 @@ window.SKILL_INFO = {
     위기탈출:        "국가대표",
     타순공략:        "국가대표",
     /* 메이저 (43) */
-    마당쇠:          { grade: "메이저", pos: ["relief","closer"] },
-    좌승사자:        { grade: "메이저", pos: ["starter"] },
+    마당쇠:          { grade: "메이저", pos: ["relief","closer"] },  // 다른 포지션은 계승으로만 존재 → 탭 노출은 positions.js POSITION_OVERRIDE, 변경권 후보는 여기 pos만
+    좌승사자:        { grade: "메이저", pos: ["starter"] },  // 다른 포지션은 계승으로만 존재 → 탭 노출은 positions.js POSITION_OVERRIDE, 변경권 후보는 여기 pos만
     긴급투입:        "메이저",
     철완:            "메이저",
     저니맨:          "메이저",
@@ -138,12 +138,12 @@ window.SKILL_INFO = {
     승리의함성:      "메이저",
     난세의영웅:      "메이저",
     부동심:          "메이저",
-    원포인트릴리프:  { grade: "메이저", pos: ["relief","closer"] },
+    원포인트릴리프:  { grade: "메이저", pos: ["relief","closer"] },  // 다른 포지션은 계승으로만 존재 → 탭 노출은 positions.js POSITION_OVERRIDE, 변경권 후보는 여기 pos만
     베스트포지션:    "메이저",
     라이징스타:      { grade: "메이저", pos: ["starter","relief"] },
     집념:            { grade: "메이저", pos: ["starter"] },
     얼리스타트:      "메이저",
-    첫단추:          { grade: "메이저", pos: ["starter"] },
+    첫단추:          { grade: "메이저", pos: ["starter"] },  // 다른 포지션은 계승으로만 존재 → 탭 노출은 positions.js POSITION_OVERRIDE, 변경권 후보는 여기 pos만
     집중력:          "메이저",
     승부사:          "메이저",
     아티스트:        "메이저",

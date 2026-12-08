@@ -118,7 +118,13 @@
           "B": "text-blue-600 dark:text-blue-400", "C": "text-indigo-500 dark:text-indigo-400"
         };
 
-        const estimateTicketCount = (prob) => { const p = Number(prob); return p > 0 ? Math.ceil(100 / p) : 0; };
+        // 기대 횟수 = 1 / 확률 (10회 미만은 소수 1자리, 그 이상은 반올림 정수)
+        const estimateTicketCount = (prob) => {
+          const p = Number(prob);
+          if (!(p > 0)) return null;
+          const n = 100 / p;
+          return n.toLocaleString("ko-KR", { minimumFractionDigits: n < 10 ? 1 : 0, maximumFractionDigits: n < 10 ? 1 : 0 });
+        };
         const normalize = (s) => (s || "").replace(/\s+/g, '');
         const hasLevel = (skill, lv) => !!skill && skill.scores[lv] !== null && skill.scores[lv] !== undefined && Number.isFinite(Number(skill.scores[lv]));
         const scoreOf  = (skill, lv) => hasLevel(skill, lv) ? Number(skill.scores[lv]) : 0;
@@ -127,8 +133,10 @@
         // @@SKILL_CHANGE_CALC_START
         const SC_GRADES = window.SKILL_CHANGE_GRADES || null;
         const SC_CARDS  = window.SKILL_CHANGE_CARDS || {};
-        const SC_MODE   = window.SKILL_CHANGE_VARIANT_MODE || "avg";
+        const SC_MODE   = window.SKILL_CHANGE_VARIANT_MODE || "split";
         const SC_TAG    = window.SKILL_CHANGE_CARD_TAG || {};
+        const SC_SKIP_UNMET = window.SKILL_CHANGE_SKIP_UNMET !== false;
+        const SC_UNMET_RE   = /\((?:[^)]*,)?\s*(?:타순배치|타순|배치|버프)\s*X/i;   // "(타순X)", "(타순배치X,주루142+)", "(배치X,선발)", "(버프X)"
         const SC_POOL_TAB = { batter: "batter", pitcher: "starter", relief: "relief", closer: "closer" }; // 확률표 키 → 탭
         const ALL_PITCH = ["starter", "relief", "closer"];
 
@@ -147,8 +155,14 @@
         };
 
         // list = 해당 탭에 노출되는 스킬 점수 목록, probKey = batter/pitcher/relief/closer
-        // 반환: { 점수: 해당 점수 이상 확률(%) } — 고정 레벨 가정 하의 정확한 분포
-        const buildSkillChangeTable = (list, probKey, card) => {
+        // fixedName = 1번 슬롯이 고정되는 카드(임팩트)에서 선택한 1번 스킬 이름 (그 계열은 2·3번에서 제외)
+        // 반환: { geq(score) → 해당 점수 이상 확률(%) } — 모든 조합의 정확한 점수 분포 (보간 없음)
+        //
+        // 추첨 모델
+        //  - 스킬(계열)별 가중치 = 등급 확률 ÷ 그 등급의 전체 스킬 수 (공식 확률표의 스킬별 %)
+        //  - 앞 슬롯에서 나온 계열을 빼고, 남은 계열의 가중치 합으로 다시 나눔 (전체 재정규화)
+        //  - 변형(좌/우타, 주루 구간 등)은 계열 확률을 변형 수로 똑같이 나눠 각각 따로 점수 계산
+        const buildSkillChangeDist = (list, probKey, card, fixedName) => {
           const cfg = SC_CARDS[card];
           const pool = SC_POOL_TAB[probKey] && changePool(SC_POOL_TAB[probKey]);
           if (!SC_GRADES || !cfg || !pool) return null;
@@ -157,49 +171,73 @@
           const g1 = tk.slot1[nat ? "국가대표" : "일반"] || tk.slot1["일반"];
           const gr = tk.rest[nat ? "국가대표" : "일반"] || tk.rest["일반"];
 
-          const memo = {};
-          const scoreAt = (name, lv) => {
-            const key = name + "|" + lv;
-            if (key in memo) return memo[key];
-            const b = name;
-            let vs = list.filter(s => baseSkillName(s.name) === b);
-            if (b === "패기") { const f = vs.filter(s => s.name.includes(SC_TAG[card] || "\u0000")); if (f.length) vs = f; }
+          // 계열 목록 + 변형별 점수
+          const fams = [];
+          Object.keys(pool).forEach(g => pool[g].forEach(name => fams.push({ name, grade: g })));
+          const scoresAt = (name, lv) => {
+            let vs = list.filter(s => baseSkillName(s.name) === name);
+            if (name === "패기") { const f = vs.filter(s => s.name.includes(SC_TAG[card] || "\u0000")); if (f.length) vs = f; }
+            // 조건 충족 기준: 타순X·배치X·버프X 변형은 충족 변형이 있으면 제외
+            if (SC_SKIP_UNMET) { const f = vs.filter(s => !SC_UNMET_RE.test(s.name)); if (f.length) vs = f; }
             const xs = vs.map(s => { for (let l = lv; l >= LEVELS[0]; l--) if (hasLevel(s, l)) return Number(s.scores[l]); return null; })
                          .filter(x => x !== null);
-            const v = !xs.length ? 0 : SC_MODE === "max" ? Math.max(...xs) : xs.reduce((a, c) => a + c, 0) / xs.length;
-            return (memo[key] = v);
-          };
-          // 등급 확률 → 등급 안에서 이미 나온 스킬 제외 1/N
-          const draw = (gp, taken) => {
-            const out = [];
-            Object.keys(gp).forEach(g => {
-              const av = (pool[g] || []).filter(n => !taken.includes(n));
-              av.forEach(n => out.push([n, gp[g] / 100 / av.length]));
-            });
-            return out;
+            if (!xs.length) return [0];
+            if (SC_MODE === "max") return [Math.max(...xs)];
+            if (SC_MODE === "avg") return [xs.reduce((a, c) => a + c, 0) / xs.length];
+            return xs;                                                       // "split" (기본): 변형마다 따로
           };
           const [L1, L2, L3] = cfg.levels;
           const use = (i) => cfg.slots.includes(i);
+          const sc = [1, 2, 3].map(i => {
+            const lv = [L1, L2, L3][i - 1];
+            return fams.map(f => use(i) ? scoresAt(f.name, lv) : [0]);
+          });
+          const weights = (gp) => fams.map(f => (gp[f.grade] || 0) / (pool[f.grade].length || 1));
+          const w1 = weights(g1), wr = weights(gr);
+          const draw = (w, taken) => {
+            let tot = 0;
+            w.forEach((x, i) => { if (x > 0 && !taken.includes(i)) tot += x; });
+            const out = [];
+            if (tot > 0) w.forEach((x, i) => { if (x > 0 && !taken.includes(i)) out.push([i, x / tot]); });
+            return out;
+          };
+
           const hist = new Map();
-          draw(g1, []).forEach(([a, pa]) => {
-            const sa = use(1) ? scoreAt(a, L1) : 0;
-            draw(gr, [a]).forEach(([b, pb]) => {
-              const sb = sa + (use(2) ? scoreAt(b, L2) : 0);
-              draw(gr, [a, b]).forEach(([c, pc]) => {
-                const k = Math.round((sb + (use(3) ? scoreAt(c, L3) : 0)) * 100);
-                hist.set(k, (hist.get(k) || 0) + pa * pb * pc);
+          const add = (score, p) => { const k = Math.round(score * 100); hist.set(k, (hist.get(k) || 0) + p); };
+          // 2·3번 슬롯 추첨 (taken = 이미 나온 계열 인덱스)
+          const rest = (taken, base, p0) => {
+            draw(wr, taken).forEach(([b, pb]) => {
+              const xb = sc[1][b];
+              const t2 = [...taken, b];
+              const d3 = draw(wr, t2);
+              xb.forEach(vb => {
+                const pB = p0 * pb / xb.length;
+                d3.forEach(([c, pc]) => {
+                  const xc = sc[2][c];
+                  xc.forEach(vc => add(base + vb + vc, pB * pc / xc.length));
+                });
               });
             });
-          });
-          const pts = [...hist.entries()].sort((x, y) => y[0] - x[0]); // 높은 점수부터 누적
-          const geq = (score) => { let p = 0; for (const [k, v] of pts) { if (k < Math.round(score * 100)) break; p += v; } return 100 * p; };
-          const table = {};
-          for (let s = (cfg.from || {})[probKey] ?? 10, i = 0; i < 200; s += 2, i++) {
-            const p = geq(s);
-            if (p < 0.001) break;
-            table[s] = Number(p.toPrecision(4));
+          };
+          if (use(1)) {
+            draw(w1, []).forEach(([a, pa]) => sc[0][a].forEach(va => rest([a], va, pa / sc[0][a].length)));
+          } else {
+            // 1번 고정 카드: 선택한 1번 스킬 계열만 제외하고 2·3번을 추첨
+            const fi = fixedName ? fams.findIndex(f => f.name === baseSkillName(fixedName)) : -1;
+            rest(fi >= 0 ? [fi] : [], 0, 1);
           }
-          return table;
+
+          const pts = [...hist.entries()].sort((x, y) => y[0] - x[0]); // 높은 점수부터 누적
+          const geq = (score) => { const t = Math.round(score * 100); let p = 0; for (const [k, v] of pts) { if (k < t) break; p += v; } return 100 * p; };
+          return { geq };
+        };
+
+        // 확률(%) 표시 — 크기에 따라 자릿수를 늘리고 올림
+        const formatOdds = (pct) => {
+          if (pct == null || !Number.isFinite(pct)) return "-";
+          if (pct <= 0) return "0%";
+          const d = pct >= 1 ? 4 : pct >= 0.01 ? 6 : pct >= 1e-4 ? 8 : 10;
+          return `${(Math.ceil(pct * 10 ** d) / 10 ** d).toLocaleString("ko-KR", { minimumFractionDigits: Math.min(2, d), maximumFractionDigits: d })}%`;
         };
         // @@SKILL_CHANGE_CALC_END
 
@@ -500,16 +538,15 @@
             const fixed = Object.keys(PROB_DATA[PROB_TAB_MAP[tab] || tab] || {});
             return [...Object.keys(SC_CARDS), ...fixed.filter(c => !(c in SC_CARDS))];
           }, [tab]);
-          // 확률표: 자동 계산 카드(SKILL_CHANGE_CARDS)는 현재 점수표로 계산, 그 외(올스타)는 prob.js 고정표
-          const probTable = useMemo(() => {
-            if (SC_CARDS[cardType]) {
-              const poolTab = SC_POOL_TAB[probKey];
-              const t = poolTab && buildSkillChangeTable(skillDataAll[poolTab] || [], probKey, cardType);
-              if (t) return t;
-            }
-            return PROB_DATA[probKey]?.[cardType] || null;
-          }, [skillDataAll, probKey, cardType]);
-          const isImpact = cardType.includes('임팩트');
+          // 확률: 자동 계산 카드(SKILL_CHANGE_CARDS)는 현재 점수표로 정확한 분포를 계산, 그 외(올스타)는 prob.js 고정표
+          const scCfg = SC_CARDS[cardType];
+          const fixedFirstName = scCfg && !scCfg.slots.includes(1) ? (slots[0]?.skillName || '') : '';
+          const probDist = useMemo(() => {
+            if (!scCfg) return null;
+            const poolTab = SC_POOL_TAB[probKey];
+            return (poolTab && buildSkillChangeDist(skillDataAll[poolTab] || [], probKey, cardType, fixedFirstName)) || null;
+          }, [skillDataAll, probKey, cardType, fixedFirstName]);
+          const probTable = useMemo(() => probDist ? null : (PROB_DATA[probKey]?.[cardType] || null), [probDist, probKey, cardType]);
           // 1옵션이 고정되는 카드(임팩트·올스타): 2·3번 슬롯만 합산 + 점수(minScore) 기준 등급 판정
           const slot1Fixed = SLOT1_FIXED_CARDS.includes(cardType);
           const cardGuide = (CARD_GUIDE[cardType] || {})[tab] || '';
@@ -559,6 +596,10 @@
 
           const luckInfo = useMemo(() => {
             const score = calculationScore;
+            if (probDist) {
+              if (score < 1) return { prob: null, msg: '스킬을 선택해 주세요', suffix: '', ticketSuffix: '' };
+              return { prob: probDist.geq(score), msg: '', suffix: '', ticketSuffix: '' };   // 입력 점수 그대로 정확히 계산
+            }
             const table = probTable;
             if (!table || !Object.keys(table).length || score < 1) return { prob: null, msg: '스킬을 선택해 주세요', suffix: '', ticketSuffix: '' };
             const keys = Object.keys(table).map(Number).sort((a, b) => a - b);
@@ -574,7 +615,7 @@
               prob = table[lower] + ratio * (table[upper] - table[lower]);
             }
             return { prob, msg: '', suffix, ticketSuffix };
-          }, [probTable, calculationScore]);
+          }, [probDist, probTable, calculationScore]);
 
           const gradeInfo = useMemo(() => {
             if (luckInfo.prob === null) return { grade: "-", label: "분석 대기", note: "스킬을 선택하면 분석이 시작됩니다.", color: LABEL, bg: "bg-slate-50 dark:bg-slate-800/60", border: "border-slate-200 dark:border-slate-700", icon: <Icon name="refresh-ccw" size={20} /> };
@@ -587,9 +628,10 @@
           }, [luckInfo.prob, slot1Fixed, calculationScore, tab]);
 
           const ticketInfo = useMemo(() => {
-            if (luckInfo.prob === null) return { count: 0, fullName: "변경권" };
-            return { count: estimateTicketCount(luckInfo.prob), fullName: isImpact ? "일반스킬변경권" : "고급스킬변경권" };
-          }, [luckInfo.prob, isImpact]);
+            if (luckInfo.prob === null) return { count: null, fullName: "변경권" };
+            const ticket = scCfg ? scCfg.ticket : "고급";
+            return { count: estimateTicketCount(luckInfo.prob), fullName: `${ticket}스킬변경권` };
+          }, [luckInfo.prob, scCfg]);
 
           const applyOverride = (targetSource, rows) => {
             const next = { ...(override || {}) };
@@ -707,7 +749,7 @@
                       <Icon name="percent" className="text-purple-500 mb-2" />
                       <span className={`text-[10px] font-black uppercase tracking-widest mb-1 ${LABEL}`}>상위 확률 {slot1Fixed && "(2,3번)"}</span>
                       <span className={`font-black tracking-tighter ${luckInfo.prob !== null ? 'text-3xl text-purple-600 dark:text-purple-400 italic' : `text-xs mt-2 text-center ${LABEL}`}`}>
-                        {luckInfo.prob !== null ? `${luckInfo.prob.toFixed(4)}%${luckInfo.suffix}` : luckInfo.msg}
+                        {luckInfo.prob !== null ? `${formatOdds(luckInfo.prob)}${luckInfo.suffix}` : luckInfo.msg}
                       </span>
                     </div>
                   </section>
@@ -732,7 +774,7 @@
                         <Icon name="ticket" size={22} className="text-amber-400" />
                         <span className="text-xs font-black">
                           {ticketInfo.fullName} 기대 소모량:
-                          <span className="text-amber-400 text-xl italic font-mono ml-2">약 {ticketInfo.count}개{luckInfo.ticketSuffix}</span>
+                          <span className="text-amber-400 text-xl italic font-mono ml-2">{ticketInfo.count === null ? '-' : `약 ${ticketInfo.count}개${luckInfo.ticketSuffix}`}</span>
                         </span>
                       </div>
                     )}
