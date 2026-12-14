@@ -69,6 +69,7 @@
         const PROB_TAB_MAP= window.PROB_TAB_MAP || {};
         const PROB_TAB_MAP_BY_CARD = window.PROB_TAB_MAP_BY_CARD || {};
         const SLOT1_FIXED_CARDS    = window.FIRST_SLOT_FIXED_CARDS || ["임팩트"];
+        const CARD_LEVELS = window.CARD_DEFAULT_LEVELS || {};
         const BULLPEN     = window.BULLPEN_PENALTY || { tabs: [], value: 0 };
         const GRADE_GUIDE = window.GRADE_GUIDE || [];
         const CARD_GUIDE  = window.CARD_GUIDE || (window.IMPACT_GUIDE ? { "임팩트": window.IMPACT_GUIDE } : {});
@@ -321,8 +322,8 @@
 
           return (
             <div ref={slotRef} className={`relative p-4 rounded-2xl border transition-all duration-200 ${isOpen ? 'z-50 ring-2 ring-indigo-500 shadow-xl' : 'z-10 shadow-sm'} ${CARD} mb-3`}>
-              <div className="flex flex-col sm:flex-row gap-4 items-center">
-                <div className="flex-1 w-full relative">
+              <div className="flex flex-col gap-3">
+                <div className="w-full relative">
                   <label className={`text-[10px] font-bold uppercase mb-1 block tracking-wider flex justify-between ${LABEL}`}>
                     <span>Skill Slot {index + 1}</span>
                   </label>
@@ -353,9 +354,10 @@
                     </div>
                   )}
                 </div>
-                <div className="w-full sm:w-auto text-center sm:text-left">
+                <div className="flex items-end justify-between gap-3">
+                <div>
                   <label className={`text-[10px] font-bold uppercase mb-1 block tracking-wider ${LABEL}`}>Level</label>
-                  <div className="flex gap-1 justify-center flex-wrap">
+                  <div className="flex gap-1 flex-wrap">
                     {LEVELS.map(lv => {
                       const disabled = !!selectedSkill && !hasLevel(selectedSkill, lv);
                       return (
@@ -367,9 +369,10 @@
                     })}
                   </div>
                 </div>
-                <div className="w-full sm:w-16 flex flex-col items-center sm:items-end">
+                <div className="w-16 flex flex-col items-end shrink-0">
                   <label className={`text-[10px] font-bold uppercase mb-1 block tracking-wider ${LABEL}`}>Score</label>
                   <div className="font-mono font-bold text-lg text-indigo-600 dark:text-indigo-400">{scoreOf(selectedSkill, slot.level).toFixed(2)}</div>
+                </div>
                 </div>
               </div>
             </div>
@@ -496,7 +499,11 @@
           const [tab, setTab] = useState(TABS[0].id);
           const [cardType, setCardType] = useState('시그니처');
           const [activeSlot, setActiveSlot] = useState(null);
-          const [slots, setSlots] = useState([{ skillName: '', level: LEVELS[0] }, { skillName: '', level: LEVELS[0] }, { skillName: '', level: LEVELS[0] }]);
+          // 카드타입별 기본 레벨 (data/prob.js CARD_DEFAULT_LEVELS)
+          const defaultLevels = (card) => CARD_LEVELS[card] || [LEVELS[0], LEVELS[0], LEVELS[0]];
+          const emptySlots = (card) => defaultLevels(card).map(lv => ({ skillName: '', level: lv }));
+          const [slots, setSlots]   = useState(() => emptySlots(cardType));   // 왼쪽 스킬칸 (평가 기준)
+          const [slotsR, setSlotsR] = useState(() => emptySlots(cardType));   // 오른쪽 스킬칸 (비교용)
           const [toast, setToast] = useState(null);
           const [editorOpen, setEditorOpen] = useState(false);
           const [override, setOverride] = useState(null);
@@ -558,29 +565,53 @@
           const findSkill = useCallback((name) => skillData.find(s => normalize(s.name) === normalize(name)) || null, [skillData]);
 
           const resetSlots = () => {
-            setSlots([{ skillName: '', level: LEVELS[0] }, { skillName: '', level: LEVELS[0] }, { skillName: '', level: LEVELS[0] }]);
+            setSlots(emptySlots(cardType));
+            setSlotsR(emptySlots(cardType));
             showToast("초기화되었습니다.");
           };
 
-          // 스킬 선택 시, 해당 레벨이 없으면 사용 가능한 최고 레벨로 자동 조정
-          const handleSkillChange = (i, name) => {
-            const next = slots.map((s, idx) => idx === i ? { ...s, skillName: name } : s);
+          // 스킬에 그 레벨이 없으면 사용 가능한 최고 레벨로
+          const fitLevel = (skill, lv) => {
+            if (!skill || hasLevel(skill, lv)) return lv;
+            const avail = LEVELS.filter(l => hasLevel(skill, l));
+            return avail.length ? avail[avail.length - 1] : LEVELS[0];
+          };
+          // 카드타입을 바꾸면 양쪽 스킬칸 레벨을 기본값으로
+          useEffect(() => {
+            const lv = defaultLevels(cardType);
+            const apply = (list) => list.map((s, i) => ({ ...s, level: fitLevel(findSkill(s.skillName), lv[i] ?? s.level) }));
+            setSlots(apply);
+            setSlotsR(apply);
+          }, [cardType]);
+
+          // 스킬 선택 시, 해당 레벨이 없으면 사용 가능한 최고 레벨로 자동 조정 (side: 'L' 왼쪽 / 'R' 오른쪽)
+          const handleSkillChange = (side, i, name) => {
+            const cur = side === 'R' ? slotsR : slots;
+            const next = cur.map((s, idx) => idx === i ? { ...s, skillName: name } : s);
             const skill = skillData.find(s => s.name === name);
             if (skill && !hasLevel(skill, next[i].level)) {
               const avail = LEVELS.filter(lv => hasLevel(skill, lv));
               next[i].level = avail.length ? avail[avail.length - 1] : LEVELS[0];
             }
-            setSlots(next);
+            (side === 'R' ? setSlotsR : setSlots)(next);
+          };
+          const handleLevelChange = (side, i, lv) => {
+            const cur = side === 'R' ? slotsR : slots;
+            (side === 'R' ? setSlotsR : setSlots)(cur.map((s, k) => k === i ? { ...s, level: lv } : s));
           };
 
-          const totals = useMemo(() => {
-            let scoreSum = 0, levelSum = 0;
-            slots.forEach(slot => {
+          const sumSlots = (list) => {
+            let scoreSum = 0, levelSum = 0, count = 0;
+            list.forEach(slot => {
               const skill = findSkill(slot.skillName);
-              if (skill) { scoreSum += scoreOf(skill, slot.level); levelSum += slot.level; }
+              if (skill) { scoreSum += scoreOf(skill, slot.level); levelSum += slot.level; count++; }
             });
-            return { score: scoreSum.toFixed(2), level: levelSum };
-          }, [slots, findSkill]);
+            return { score: scoreSum.toFixed(2), raw: scoreSum, level: levelSum, count };
+          };
+          const totals  = useMemo(() => sumSlots(slots),  [slots, findSkill]);
+          const totalsR = useMemo(() => sumSlots(slotsR), [slotsR, findSkill]);
+          // 우 - 좌 점수 차 (양쪽 모두 스킬이 하나 이상 있을 때만)
+          const sideDiff = totals.count && totalsR.count ? Math.round((totalsR.raw - totals.raw) * 100) / 100 : null;
 
           // 확률 계산용 점수 (1옵션 고정 카드는 2·3번 슬롯만 / 그 외 중계·마무리는 불펜 보정)
           const calculationScore = useMemo(() => {
@@ -725,13 +756,26 @@
                         <span key={g} className={`text-[10px] font-black ${v.text}`}>● {v.label}</span>
                       ))}
                     </div>
-                    {slots.map((slot, idx) => (
-                      <SkillSlot key={idx} index={idx} slot={slot} data={skillData} source={currentSrc}
-                        isOpen={activeSlot === idx}
-                        onToggle={() => setActiveSlot(activeSlot === idx ? null : idx)}
-                        onChange={handleSkillChange}
-                        onLevelChange={(i, lv) => setSlots(slots.map((s, k) => k === i ? { ...s, level: lv } : s))} />
-                    ))}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+                      {[['L', '왼쪽 스킬', slots, totals], ['R', '오른쪽 스킬', slotsR, totalsR]].map(([side, title, list, tot]) => (
+                        <div key={side}>
+                          <div className="flex items-center justify-between px-1 mb-2">
+                            <span className={`text-[11px] font-black tracking-widest ${side === 'L' ? 'text-blue-600 dark:text-blue-400' : 'text-indigo-600 dark:text-indigo-400'}`}>{title}{side === 'L' && <span className={`ml-1 text-[10px] ${LABEL}`}>(평가 기준)</span>}</span>
+                            <span className={`text-[10px] font-black ${LABEL}`}>점수합 <span className="font-mono text-slate-700 dark:text-slate-200">{tot.score}</span></span>
+                          </div>
+                          {list.map((slot, idx) => {
+                            const id = side + idx;
+                            return (
+                              <SkillSlot key={id} index={idx} slot={slot} data={skillData} source={currentSrc}
+                                isOpen={activeSlot === id}
+                                onToggle={() => setActiveSlot(activeSlot === id ? null : id)}
+                                onChange={(i, n) => handleSkillChange(side, i, n)}
+                                onLevelChange={(i, lv) => handleLevelChange(side, i, lv)} />
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
                   </section>
 
                   <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -778,6 +822,12 @@
                         </span>
                       </div>
                     )}
+                    <div className={`mt-4 px-6 py-3 rounded-2xl border flex items-center gap-3 ${CARD}`}>
+                      <span className={`text-xs font-black ${LABEL}`}>우 − 좌 점수</span>
+                      <span className={`text-2xl font-black font-mono italic ${sideDiff === null ? LABEL : sideDiff > 0 ? 'text-emerald-600 dark:text-emerald-400' : sideDiff < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                        {sideDiff === null ? '-' : `${sideDiff > 0 ? '+' : ''}${sideDiff.toFixed(2)}`}
+                      </span>
+                    </div>
                   </section>
                   <AllstarTables />
                 </main>
