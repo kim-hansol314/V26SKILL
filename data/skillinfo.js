@@ -34,7 +34,7 @@ window.SKILL_INFO = {
     국대에이스:      "국가대표",
     국대테이블세터:  "국가대표",
     빈틈없는타선:    "국가대표",
-    /* 메이저 (46) */
+    /* 메이저 (47) */
     스위치히터:      "메이저",
     포수리드:        { grade: "메이저", pool: false },
     정밀타격:        "메이저",
@@ -81,6 +81,7 @@ window.SKILL_INFO = {
     우타해결사:      "메이저",
     클린업트리오:    "메이저",
     백투백홈런:      "메이저",
+    전업지명타자:    { grade: "메이저", pool: false },  // v1.3 신규. 공식 변경권 확률표에 오르면 pool: false 를 지우세요
     /* 마이너 (5) */
     우완킬러:        "마이너",
     타선연결:        "마이너",
@@ -112,7 +113,7 @@ window.SKILL_INFO = {
     국민계투:        { grade: "국가대표", pool: ["relief","closer"] },
     위기탈출:        "국가대표",
     타순공략:        "국가대표",
-    /* 메이저 (43) */
+    /* 메이저 (44) */
     마당쇠:          { grade: "메이저", pos: ["relief","closer"] },  // 다른 포지션은 계승으로만 존재 → 탭 노출은 positions.js POSITION_OVERRIDE, 변경권 후보는 여기 pos만
     좌승사자:        { grade: "메이저", pos: ["starter"] },  // 다른 포지션은 계승으로만 존재 → 탭 노출은 positions.js POSITION_OVERRIDE, 변경권 후보는 여기 pos만
     긴급투입:        "메이저",
@@ -156,6 +157,7 @@ window.SKILL_INFO = {
     리그의강자:      "메이저",
     소방수:          { grade: "메이저", pos: ["closer"] },
     슬로우스타트:    "메이저",
+    연결고리:        { grade: "메이저", pos: ["relief","closer"], pool: false },  // v1.3 신규. 공식 변경권 확률표에 오르면 pool: false 를 지우세요
     /* 마이너 (4) */
     우타킬러:        "마이너",
     완급조절:        "마이너",

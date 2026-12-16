@@ -137,7 +137,7 @@
         const SC_MODE   = window.SKILL_CHANGE_VARIANT_MODE || "split";
         const SC_TAG    = window.SKILL_CHANGE_CARD_TAG || {};
         const SC_SKIP_UNMET = window.SKILL_CHANGE_SKIP_UNMET !== false;
-        const SC_UNMET_RE   = /\((?:[^)]*,)?\s*(?:타순배치|타순|배치|버프)\s*X/i;   // "(타순X)", "(타순배치X,주루142+)", "(배치X,선발)", "(버프X)"
+        const SC_UNMET_RE   = /\((?:[^)]*,)?\s*(?:타순배치|타순|DH배치|배치|버프)\s*X/i;   // "(타순X)", "(타순배치X,주루142+)", "(배치X,선발)", "(버프X)", "(임팩,DH배치X)"
         const SC_POOL_TAB = { batter: "batter", pitcher: "starter", relief: "relief", closer: "closer" }; // 확률표 키 → 탭
         const ALL_PITCH = ["starter", "relief", "closer"];
 
@@ -177,7 +177,11 @@
           Object.keys(pool).forEach(g => pool[g].forEach(name => fams.push({ name, grade: g })));
           const scoresAt = (name, lv) => {
             let vs = list.filter(s => baseSkillName(s.name) === name);
-            if (name === "패기") { const f = vs.filter(s => s.name.includes(SC_TAG[card] || "\u0000")); if (f.length) vs = f; }
+            // 카드타입별 변형(패기(임팩)·전업지명타자(국대,…) 등)이 있으면 그 카드 변형만
+            const tags = Object.values(SC_TAG);
+            if (vs.some(s => s.name.includes("(") && tags.some(t => s.name.slice(s.name.indexOf("(")).includes(t)))) {
+              const f = vs.filter(s => s.name.slice(s.name.indexOf("(")).includes(SC_TAG[card] || "\u0000")); if (f.length) vs = f;
+            }
             // 조건 충족 기준: 타순X·배치X·버프X 변형은 충족 변형이 있으면 제외
             if (SC_SKIP_UNMET) { const f = vs.filter(s => !SC_UNMET_RE.test(s.name)); if (f.length) vs = f; }
             const xs = vs.map(s => { for (let l = lv; l >= LEVELS[0]; l--) if (hasLevel(s, l)) return Number(s.scores[l]); return null; })
