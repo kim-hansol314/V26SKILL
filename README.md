@@ -42,6 +42,11 @@ data_261102/       점수표 원본 이미지 v1.1 후보 (타자 4 / 선발 3 /
 
 - `index.html` 을 브라우저로 그냥 열면 됩니다. (별도 서버 불필요)
 - 배포: 이 폴더 전체를 Netlify 에 드래그&드롭 하면 끝. (정적 사이트)
+- 사이트 하단 **Release Version**은 `data/version.js`의 날짜입니다. 커밋할 때 `.githooks/pre-commit` 훅이 그날 날짜로 자동으로 바꿔 커밋에 넣습니다.
+  저장소를 새로 클론했다면 한 번만 아래 명령으로 훅을 켜 주세요.
+  ```sh
+  git config core.hooksPath .githooks
+  ```
 
 ---
 

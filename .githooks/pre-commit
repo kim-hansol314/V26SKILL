@@ -1,0 +1,16 @@
+#!/bin/sh
+# 커밋할 때 사이트 하단 Release Version(data/version.js)을 오늘 날짜로 갱신하고 커밋에 포함합니다.
+# 설치(클론마다 한 번): git config core.hooksPath .githooks
+set -e
+root=$(git rev-parse --show-toplevel)
+file="$root/data/version.js"
+today=$(LC_ALL=C date "+%e %b %Y" | sed 's/^ *//')   # 예: 16 Dec 2026
+
+current=$(sed -n 's/^window.RELEASE_DATE = "\(.*\)";$/\1/p' "$file" 2>/dev/null || true)
+if [ "$current" != "$today" ]; then
+  cat > "$file" <<EOF
+/* 사이트 하단 Release Version — 커밋할 때 .githooks/pre-commit 이 자동으로 갱신합니다. 직접 고치지 마세요. */
+window.RELEASE_DATE = "$today";
+EOF
+fi
+git add "$file"
