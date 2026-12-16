@@ -1200,8 +1200,8 @@
           [probDistR, probTable, calculationScoreR],
         );
 
-        const gradeInfo = useMemo(() => {
-          if (luckInfo.prob === null)
+        const gradeOf = (luck, score) => {
+          if (luck.prob === null)
             return {
               grade: "-",
               label: "분석 대기",
@@ -1214,8 +1214,8 @@
           let matched = GRADE_GUIDE[GRADE_GUIDE.length - 1];
           for (const g of GRADE_GUIDE) {
             const ok = slot1Fixed
-              ? calculationScore >= (g.minScore?.[tab] ?? 0)
-              : luckInfo.prob <= g.maxProb;
+              ? score >= (g.minScore?.[tab] ?? 0)
+              : luck.prob <= g.maxProb;
             if (ok) {
               matched = g;
               break;
@@ -1227,17 +1227,23 @@
             note: matched.note,
             ...(GRADE_STYLE[matched.grade] || GRADE_STYLE["C"]),
           };
-        }, [luckInfo.prob, slot1Fixed, calculationScore, tab]);
+        };
+        const gradeInfo = useMemo(
+          () => gradeOf(luckInfo, calculationScore),
+          [luckInfo, slot1Fixed, calculationScore, tab],
+        );
+        const gradeInfoR = useMemo(
+          () => gradeOf(luckInfoR, calculationScoreR),
+          [luckInfoR, slot1Fixed, calculationScoreR, tab],
+        );
 
-        const ticketInfo = useMemo(() => {
-          if (luckInfo.prob === null)
-            return { count: null, fullName: "변경권" };
-          const ticket = scCfg ? scCfg.ticket : "고급";
-          return {
-            count: estimateTicketCount(luckInfo.prob),
-            fullName: `${ticket}스킬변경권`,
-          };
-        }, [luckInfo.prob, scCfg]);
+        const ticketName = `${scCfg ? scCfg.ticket : "고급"}스킬변경권`;
+        const ticketOf = (luck) =>
+          luck.prob === null
+            ? null
+            : `약 ${estimateTicketCount(luck.prob)}개${luck.ticketSuffix}`;
+        const ticketL = ticketOf(luckInfo);
+        const ticketR = ticketOf(luckInfoR);
 
         const applyOverride = (targetSource, rows) => {
           const next = { ...(override || {}) };
@@ -1537,21 +1543,38 @@
                   >
                     {gradeInfo.note}
                   </p>
-                  {luckInfo.prob !== null && (
-                    <div className="mt-5 bg-slate-900 dark:bg-slate-800 dark:border dark:border-slate-700 text-white px-6 py-4 rounded-2xl shadow-xl flex flex-col sm:flex-row items-center gap-2 sm:gap-4">
-                      <Icon
-                        name="ticket"
-                        size={22}
-                        className="text-amber-400"
-                      />
-                      <span className="text-xs font-black">
-                        {ticketInfo.fullName} 기대 소모량:
-                        <span className="text-amber-400 text-xl italic font-mono ml-2">
-                          {ticketInfo.count === null
-                            ? "-"
-                            : `약 ${ticketInfo.count}개${luckInfo.ticketSuffix}`}
-                        </span>
-                      </span>
+                  {(luckInfo.prob !== null || luckInfoR.prob !== null) && (
+                    <div className="mt-5 w-full max-w-md grid grid-cols-2 gap-3">
+                      {[
+                        ["좌", "text-blue-400", gradeInfo, ticketL],
+                        ["우", "text-indigo-400", gradeInfoR, ticketR],
+                      ].map(([side, sideCls, g, t]) => (
+                        <div
+                          key={side}
+                          className="bg-slate-900 dark:bg-slate-800 dark:border dark:border-slate-700 text-white px-4 py-3 rounded-2xl shadow-xl flex flex-col items-center gap-1"
+                        >
+                          <span className={`text-[10px] font-black ${sideCls}`}>
+                            {side}
+                            {side === "좌" && " (평가 기준)"}
+                          </span>
+                          <span
+                            className={`text-lg font-black italic ${g.grade === "-" ? "text-slate-500" : (g.color.split(" ").find((c) => c.startsWith("dark:")) || g.color).replace("dark:", "").split(" ")[0]}`}
+                          >
+                            {g.grade === "-" ? "-" : `${g.grade} · ${g.label}`}
+                          </span>
+                          <span className="flex items-center gap-1.5 text-[10px] font-black text-slate-300">
+                            <Icon
+                              name="ticket"
+                              size={14}
+                              className="text-amber-400"
+                            />
+                            {ticketName} 기대 소모량
+                          </span>
+                          <span className="text-amber-400 text-base italic font-mono font-black">
+                            {t ?? "-"}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   )}
                   <div
